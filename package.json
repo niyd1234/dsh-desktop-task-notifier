@@ -1,0 +1,58 @@
+{
+  "name": "dsh-desktop-task-notifier",
+  "version": "1.2.1",
+  "license": "MIT",
+  "type": "module",
+  "description": "Show a crafted desktop completion card, with sound by default, when a DSH task finishes while you are in another app.",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "notification",
+    "desktop",
+    "windows"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/niyd1234/dsh-desktop-task-notifier.git"
+  },
+  "homepage": "https://github.com/niyd1234/dsh-desktop-task-notifier#readme",
+  "bugs": {
+    "url": "https://github.com/niyd1234/dsh-desktop-task-notifier/issues"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "overlay.ps1",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "README.md",
+    "icon.svg",
+    "assets/preview.png",
+    "screenshots.json"
+  ],
+  "engines": {
+    "dsh": "^0.3.0-rc.5"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-api-session-controller",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-client-ui-workspace"
+      ]
+    }
+  }
+}

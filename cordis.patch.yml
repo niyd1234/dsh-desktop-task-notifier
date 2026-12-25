@@ -1,0 +1,3 @@
+- insert:
+    - id: dsh-task-notifier
+      name: 'dsh-desktop-task-notifier'
