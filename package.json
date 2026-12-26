@@ -1,9 +1,9 @@
 {
   "name": "dsh-desktop-task-notifier",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "license": "MIT",
   "type": "module",
-  "description": "Show a crafted desktop completion card, with sound by default, when a DSH task finishes while you are in another app.",
+  "description": "Show a crafted desktop card when a DSH task finishes, fails, or needs your confirmation, with reliable click-to-open and sound by default.",
   "keywords": [
     "dsh",
     "dsh-plugin",
@@ -35,6 +35,7 @@
     "README.md",
     "icon.svg",
     "assets/preview.png",
+    "assets/preview-attention.png",
     "screenshots.json"
   ],
   "engines": {

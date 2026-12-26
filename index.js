@@ -20,7 +20,9 @@ export const inject = ['webServer']
 const PREFIX = '/dsh-task-notifier-api'
 const BODY_LIMIT = 64 * 1024
 const OVERLAY_LIFETIME = 9000
+const ATTENTION_LIFETIME = 12000
 const SLOT_HEIGHT = 146
+const CLICK_RESULT_TTL = 30000
 const SCRIPT_PATH = fileURLToPath(new URL('./overlay.ps1', import.meta.url))
 const POWERSHELL = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
 
@@ -54,6 +56,7 @@ function text(value, max) {
 export function apply(ctx) {
   const clients = new Set()
   const overlays = new Map()
+  const clickResults = new Map()
   let disposed = false
 
   function broadcast(event, data) {
@@ -79,6 +82,8 @@ export function apply(ctx) {
       }
     }
     clients.clear()
+    for (const result of clickResults.values()) clearTimeout(result.timer)
+    clickResults.clear()
     for (const overlay of overlays.values()) {
       clearTimeout(overlay.guard)
       try {
@@ -89,6 +94,14 @@ export function apply(ctx) {
       if (overlay.payloadPath) unlink(overlay.payloadPath).catch(() => {})
     }
     overlays.clear()
+  }
+
+  function rememberClick(id, sessionId) {
+    const existing = clickResults.get(id)
+    if (existing !== undefined) clearTimeout(existing.timer)
+    const timer = setTimeout(() => clickResults.delete(id), CLICK_RESULT_TTL)
+    timer.unref?.()
+    clickResults.set(id, { sessionId, timer })
   }
 
   async function notify(req, res) {
@@ -113,7 +126,8 @@ export function apply(ctx) {
       sendJson(res, 400, { shown: false, reason: 'missing-session' })
       return
     }
-    const failed = body.status === 'failed'
+    const status = body.status === 'failed' ? 'failed' : body.status === 'attention' ? 'attention' : 'completed'
+    const durationMs = status === 'attention' ? ATTENTION_LIFETIME : OVERLAY_LIFETIME
     const id = randomUUID()
     const occupied = new Set(Array.from(overlays.values(), overlay => overlay.slot))
     let slot = 0
@@ -121,12 +135,12 @@ export function apply(ctx) {
 
     const payload = {
       id,
-      status: failed ? 'failed' : 'completed',
+      status,
       eyebrow: text(body.eyebrow, 80),
       title: text(body.title, 160),
       message: text(body.message, 120),
       sound: body.sound === true,
-      durationMs: OVERLAY_LIFETIME,
+      durationMs,
       offsetY: slot * SLOT_HEIGHT,
     }
     const payloadPath = join(tmpdir(), `dsh-task-notifier-${process.pid}-${id}.json`)
@@ -164,7 +178,8 @@ export function apply(ctx) {
         const line = stdout.slice(0, newline).trim()
         stdout = stdout.slice(newline + 1)
         if (line === `TNT_CLICK ${id}`) {
-          broadcast('open-session', { sessionId })
+          rememberClick(id, sessionId)
+          broadcast('open-session', { sessionId, clickId: id })
         }
         newline = stdout.indexOf('\n')
       }
@@ -187,7 +202,7 @@ export function apply(ctx) {
       }
     })
 
-    sendJson(res, 200, { shown: true })
+    sendJson(res, 200, { shown: true, id })
   }
 
   function handler(req, res) {
@@ -225,6 +240,16 @@ export function apply(ctx) {
           // Response may already be closed.
         }
       })
+      return
+    }
+    if (url.pathname === `${PREFIX}/clicked` && req.method === 'GET') {
+      const id = url.searchParams.get('id') ?? ''
+      const result = clickResults.get(id)
+      if (result === undefined) {
+        sendJson(res, 200, { clicked: false })
+      } else {
+        sendJson(res, 200, { clicked: true, sessionId: result.sessionId })
+      }
       return
     }
     sendJson(res, 404, { error: 'not-found' })

@@ -11,12 +11,97 @@ try {
   Remove-Item -LiteralPath $Payload -Force -ErrorAction SilentlyContinue
 
   Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, Microsoft.VisualBasic
+  $activationSource = @'
+using System;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
 
-  $failed = ([string]$data.status -eq 'failed')
+public static class TntWindowActivator
+{
+    private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
+    [DllImport("user32.dll")] private static extern int GetWindowTextLength(IntPtr hWnd);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hWnd);
+    [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hWnd, int command);
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] private static extern bool BringWindowToTop(IntPtr hWnd);
+    [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool attach);
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+
+    public static bool Activate(string processName, string titleSuffix)
+    {
+        IntPtr chosen = IntPtr.Zero;
+        int best = -1;
+        EnumWindows((hWnd, lParam) =>
+        {
+            int length = GetWindowTextLength(hWnd);
+            if (length <= 0) return true;
+            StringBuilder buffer = new StringBuilder(length + 1);
+            GetWindowText(hWnd, buffer, buffer.Capacity);
+            string title = buffer.ToString();
+            uint pid;
+            GetWindowThreadProcessId(hWnd, out pid);
+            string process = "";
+            try { process = Process.GetProcessById((int)pid).ProcessName; } catch { }
+            bool byProcess = string.Equals(process, processName, StringComparison.OrdinalIgnoreCase);
+            bool byTitle = title.EndsWith(titleSuffix, StringComparison.OrdinalIgnoreCase);
+            if (!byProcess && !byTitle) return true;
+            int score = (byProcess ? 2 : 0) + (byTitle ? 2 : 0) + (IsWindowVisible(hWnd) ? 1 : 0);
+            if (score > best) { best = score; chosen = hWnd; }
+            return true;
+        }, IntPtr.Zero);
+        if (chosen == IntPtr.Zero) return false;
+
+        if (IsIconic(chosen) || !IsWindowVisible(chosen)) ShowWindow(chosen, 9);
+        else ShowWindow(chosen, 5);
+
+        uint ignored;
+        uint foregroundThread = GetWindowThreadProcessId(GetForegroundWindow(), out ignored);
+        uint currentThread = GetCurrentThreadId();
+        uint targetThread = GetWindowThreadProcessId(chosen, out ignored);
+        bool attachedForeground = false;
+        bool attachedTarget = false;
+        if (foregroundThread != 0 && foregroundThread != currentThread)
+            attachedForeground = AttachThreadInput(currentThread, foregroundThread, true);
+        if (targetThread != 0 && targetThread != currentThread)
+            attachedTarget = AttachThreadInput(currentThread, targetThread, true);
+        try
+        {
+            BringWindowToTop(chosen);
+            SetForegroundWindow(chosen);
+        }
+        finally
+        {
+            if (attachedTarget) AttachThreadInput(currentThread, targetThread, false);
+            if (attachedForeground) AttachThreadInput(currentThread, foregroundThread, false);
+        }
+        return GetForegroundWindow() == chosen;
+    }
+}
+'@
+  $canActivate = $true
+  try {
+    Add-Type -TypeDefinition $activationSource -ErrorAction Stop
+  } catch {
+    $canActivate = $false
+  }
+
+  $status = [string]$data.status
+  $failed = ($status -eq 'failed')
+  $attention = ($status -eq 'attention')
   if ($failed) {
     $accentStart = '#FFFF9A8B'
     $accentEnd = '#FFF472B6'
     $accentText = '#FFFFC1CB'
+  } elseif ($attention) {
+    $accentStart = '#FFFFD36E'
+    $accentEnd = '#FFFF9B5E'
+    $accentText = '#FFFFE7B0'
   } else {
     $accentStart = '#FF7AB8FF'
     $accentEnd = '#FF62E6D2'
@@ -158,7 +243,13 @@ try {
   $window.FindName('Eyebrow').Text = if ([string]::IsNullOrWhiteSpace([string]$data.eyebrow)) { 'DEEPSEEK HARNESS' } else { [string]$data.eyebrow }
   $window.FindName('TitleText').Text = [string]$data.title
   $window.FindName('MessageText').Text = [string]$data.message
-  $geometry = if ($failed) { 'M 11,11 L 25,25 M 25,11 L 11,25' } else { 'M 8,18 L 15,25 L 28,11' }
+  $geometry = if ($failed) {
+    'M 11,11 L 25,25 M 25,11 L 11,25'
+  } elseif ($attention) {
+    'M 13,4 L 18,21 M 19.6,27 L 20,28'
+  } else {
+    'M 8,18 L 15,25 L 28,11'
+  }
   $window.FindName('StatusIcon').Data = [System.Windows.Media.Geometry]::Parse($geometry)
 
   $durationMs = 9000
@@ -201,7 +292,15 @@ try {
       [Console]::Out.WriteLine('TNT_CLICK ' + [string]$data.id)
       [Console]::Out.Flush()
     } catch { }
-    try { [void][Microsoft.VisualBasic.Interaction]::AppActivate('DeepSeek Harness') } catch { }
+    try {
+      $activated = $false
+      if ($canActivate) {
+        try { $activated = [TntWindowActivator]::Activate('DeepSeek Harness', 'DeepSeek Harness') } catch { $activated = $false }
+      }
+      if (-not $activated) {
+        try { [void][Microsoft.VisualBasic.Interaction]::AppActivate('DeepSeek Harness') } catch { }
+      }
+    } catch { }
     $window.Close()
   })
 
@@ -232,6 +331,8 @@ try {
       try {
         if ($failed) {
           [System.Media.SystemSounds]::Exclamation.Play()
+        } elseif ($attention) {
+          [System.Media.SystemSounds]::Question.Play()
         } else {
           [System.Media.SystemSounds]::Asterisk.Play()
         }
