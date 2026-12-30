@@ -179,7 +179,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'sessions', 'uiSession', 'uiSession.sessionStatus', 'uiWorkspace'],
+      inject: ['slots', 'locale', 'sessions', 'uiSession', 'uiSession:sessionStatus', 'uiWorkspace'],
       apply(ctx) {
         const status = ctx.uiSession.sessionStatus;
         const t = ctx.locale.bind(NS);
